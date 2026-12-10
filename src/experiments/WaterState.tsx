@@ -4,6 +4,8 @@ import { Canvas, useFrame } from '@react-three/fiber'
 import { ContactShadows, Environment, OrbitControls } from '@react-three/drei'
 import { IcosahedronGeometry, Vector3, type Group, type Mesh } from 'three'
 import { useTranslation } from 'react-i18next'
+import CanvasFallback from '../components/CanvasFallback'
+import { boilingPointC, resolveWaterPhase, type WaterPhaseId } from '../physics/water'
 
 const PHASE_THRESHOLD = {
   minTemp: -40,
@@ -11,8 +13,6 @@ const PHASE_THRESHOLD = {
   minPressure: 0.5,
   maxPressure: 3,
 }
-
-type WaterPhaseId = 'ice' | 'liquid' | 'vapor'
 
 type PhaseState = 'solid' | 'liquid' | 'gas'
 
@@ -76,22 +76,11 @@ const WATER_PHASES_DATA: Record<WaterPhaseId, {
   },
 }
 
-const resolveWaterPhase = (temperature: number, pressure: number): WaterPhaseId => {
-  if (temperature <= 0 && pressure >= 0.5) {
-    return 'ice'
-  }
-
-  if (temperature >= 100 && pressure <= 2.4) {
-    return 'vapor'
-  }
-
-  return 'liquid'
-}
-
 const useWaterPhase = () => {
   const [temperature, setTemperature] = useState(24)
   const [pressure, setPressure] = useState(1)
   const phaseId = useMemo(() => resolveWaterPhase(temperature, pressure), [temperature, pressure])
+  const boilingPoint = useMemo(() => boilingPointC(pressure), [pressure])
   const phase = WATER_PHASES_DATA[phaseId]
 
   return {
@@ -99,6 +88,7 @@ const useWaterPhase = () => {
     pressure,
     phase,
     phaseId,
+    boilingPoint,
     setTemperature,
     setPressure,
   }
@@ -219,7 +209,11 @@ const VERTEX_DIRECTIONS = (() => {
 function PhaseBlob({ phase }: { phase: PhaseConfig }) {
      const meshRef = useRef<Mesh | null>(null)
      const wobbleRef = useRef(0)
+     const frameRef = useRef(0)
      const targetPositions = useRef<Float32Array>(Float32Array.from(BASE_POSITIONS))
+     const geometry = useMemo(() => BASE_GEOMETRY.clone(), [])
+
+     useEffect(() => () => geometry.dispose(), [geometry])
 
      useEffect(() => {
          const base = BASE_POSITIONS
@@ -258,7 +252,12 @@ function PhaseBlob({ phase }: { phase: PhaseConfig }) {
          }
 
          positionAttribute.needsUpdate = true
-         geometry.computeVertexNormals()
+         // Normals are only needed for lighting; refreshing them every few
+         // frames keeps the blob smooth without recomputing 1,280 faces per tick.
+         frameRef.current += 1
+         if (frameRef.current % 4 === 0) {
+             geometry.computeVertexNormals()
+         }
 
          meshRef.current.scale.setScalar(1)
          meshRef.current.rotation.y += delta * profile.rotationSpeed
@@ -267,7 +266,7 @@ function PhaseBlob({ phase }: { phase: PhaseConfig }) {
      })
 
      return (
-         <mesh ref={meshRef} geometry={BASE_GEOMETRY.clone()} castShadow>
+         <mesh ref={meshRef} geometry={geometry} castShadow>
              <meshStandardMaterial
                  color={phase.color}
                  metalness={phase.state === 'solid' ? 0.18 : 0.08}
@@ -323,7 +322,7 @@ function ThermalPlate() {
 
 export default function WaterStatePage() {
   const { t } = useTranslation()
-  const { temperature, pressure, phase, phaseId, setTemperature, setPressure } = useWaterPhase()
+  const { temperature, pressure, phase, phaseId, boilingPoint, setTemperature, setPressure } = useWaterPhase()
 
   return (
     <div className="page-shell water-page">
@@ -353,6 +352,10 @@ export default function WaterStatePage() {
               <p>{t('water_state.pressure')}</p>
               <strong>{pressure.toFixed(2)} atm</strong>
             </div>
+            <div className="water-metric">
+              <p>{t('water_state.boiling_point')}</p>
+              <strong>{boilingPoint.toFixed(0)}°C</strong>
+            </div>
           </div>
 
           <WaterControls temperature={temperature} pressure={pressure} setTemperature={setTemperature} setPressure={setPressure} />
@@ -367,7 +370,7 @@ export default function WaterStatePage() {
 
         <article className="glass-panel water-lab__panel water-lab__panel--scene">
           <div className="water-lab__canvas">
-            <Canvas camera={{ position: [0, 1.4, 3.2], fov: 45 }} shadows>
+            <Canvas camera={{ position: [0, 1.4, 3.2], fov: 45 }} shadows fallback={<CanvasFallback />}>
               <ambientLight intensity={0.55} />
               <directionalLight position={[2.5, 3, 2]} intensity={1.1} castShadow />
               <Suspense fallback={null}>

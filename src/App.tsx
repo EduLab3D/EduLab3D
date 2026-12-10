@@ -5,91 +5,16 @@ import './App.css'
 import logo from './assets/logo.svg'
 import BrowserMenu from './components/BrowserMenu'
 import LanguageSwitcher from './components/LanguageSwitcher'
+import {
+  EXPERIMENTS,
+  PLAYABLE_EXPERIMENTS,
+  experimentPath,
+  type ExperimentLevel,
+} from './experiments/registry'
 
-const RefractionLab = lazy(() => import('./experiments/RefractionLab'))
-const WaterStatePage = lazy(() => import('./experiments/WaterState'))
-const BoylesLaw = lazy(() => import('./experiments/BoylesLaw'))
 const AboutPage = lazy(() => import('./pages/About'))
 const CreatorsPage = lazy(() => import('./pages/Creators'))
 const NotFound = lazy(() => import('./pages/NotFound'))
-
-type ExperimentLevel = 'Beginner' | 'Intermediate' | 'Advanced'
-
-type Experiment = {
-  id: string
-  title: string
-  summary: string
-  level: ExperimentLevel
-  duration: string
-  focus: string
-  tags: string[]
-}
-
-const EXPERIMENTS: Experiment[] = [
-  {
-      id: 'state-changes',
-      title: "Water State Changes",
-      summary: 'Dial temperature and pressure to observe water shifting between ice, liquid, and vapor in real time.',
-      level: 'Beginner',
-      duration: '7 min',
-      focus: 'Thermodynamics',
-      tags: ['Phase change', 'Latent heat'],
-  },
-  {
-    id: 'boyles-law',
-    title: "Boyle's Law Piston",
-    summary: 'Compress or expand a virtual syringe to see the inverse relationship between pressure and volume.',
-    level: 'Beginner',
-    duration: '6 min',
-    focus: 'Physics',
-    tags: ['Gas laws', 'Pressure'],
-  },
-  {
-    id: 'planet-orbits',
-    title: 'Planet Orbit Sandbox',
-    summary: 'Drag planets to adjust orbital radius and watch how period and velocity respond in real time.',
-    level: 'Intermediate',
-    duration: '8 min',
-    focus: 'Astronomy',
-    tags: ['Kepler', 'Gravity'],
-  },
-  {
-    id: 'pendulum-playground',
-    title: 'Pendulum Playground',
-    summary: 'Set length and mass to explore how a pendulum’s period changes and compare runs side by side.',
-    level: 'Beginner',
-    duration: '5 min',
-    focus: 'Physics',
-    tags: ['Energy', 'Motion'],
-  },
-  {
-    id: 'refraction-lab',
-    title: 'Light Refraction Tank',
-    summary: 'Swap materials in a shallow tank to visualize how indices of refraction bend a laser beam.',
-    level: 'Intermediate',
-    duration: '7 min',
-    focus: 'Optics',
-    tags: ['Snell’s law', 'Wave'],
-  },
-  {
-    id: 'circuits-mini',
-    title: 'Mini Circuit Builder',
-    summary: 'Snap in batteries, bulbs, and switches to build simple series or parallel circuits with live current readouts.',
-    level: 'Beginner',
-    duration: '6 min',
-    focus: 'Electronics',
-    tags: ['Current', 'Voltage'],
-  },
-  {
-    id: 'plate-tectonics',
-    title: 'Plate Tectonics Slider',
-    summary: 'Slide continental plates toward, past, or away from each other to see ridges, trenches, and quakes form.',
-    level: 'Advanced',
-    duration: '9 min',
-    focus: 'Earth science',
-    tags: ['Geology', 'Forces'],
-  },
-]
 
 
 function HomePage() {
@@ -173,17 +98,16 @@ function ExperimentsPage() {
         <p className="experiments-page__lede">
           {t('experiments_page.lede')}
         </p>
-        <div className="experiments-page__filters" role="tablist">
+        <div className="experiments-page__filters" role="group" aria-label={t('experiments_page.level_filter')}>
           {levels.map((level) => (
             <button
               key={level}
               type="button"
-              role="tab"
               aria-pressed={activeLevel === level}
               className={`experiments-page__filter ${activeLevel === level ? 'is-active' : ''}`}
               onClick={() => setActiveLevel(level)}
             >
-              {level === 'All' ? 'All' : t(`common.${level.toLowerCase()}`)}
+              {level === 'All' ? t('experiments_page.all') : t(`common.${level.toLowerCase()}`)}
             </button>
           ))}
         </div>
@@ -218,17 +142,16 @@ function ExperimentsPage() {
               />
             </div>
           </label>
-          <div className="experiments-search__chips" role="tablist">
+          <div className="experiments-search__chips" role="group" aria-label={t('experiments_page.focus_filter')}>
             {focusAreas.map((area) => (
               <button
                 key={area}
                 type="button"
-                role="tab"
                 aria-pressed={focusFilter === area}
                 className={`experiments-search__chip ${focusFilter === area ? 'is-active' : ''}`}
                 onClick={() => setFocusFilter(area)}
               >
-                {area}
+                {area === 'All' ? t('experiments_page.all') : area}
               </button>
             ))}
           </div>
@@ -245,6 +168,10 @@ function ExperimentsPage() {
             <article key={experiment.id} className="experiment-card">
               <div className="experiment-card__meta">
                 <span className={`experiment-card__level level-${experiment.level.toLowerCase()}`}>{t(`common.${experiment.level.toLowerCase()}`)}</span>
+                <span className="experiment-card__duration">{experiment.duration}</span>
+                {experiment.status !== 'live' && (
+                  <span className="experiment-card__status">{t('experiments_page.coming_soon')}</span>
+                )}
               </div>
               <h2>{t(`experiments.${experiment.id}.title`, experiment.title)}</h2>
               <p>{t(`experiments.${experiment.id}.summary`, experiment.summary)}</p>
@@ -256,10 +183,16 @@ function ExperimentsPage() {
                   ))}
                 </div>
               </div>
-              <Link to={`/experiments/${experiment.id}`} className="experiment-card__cta">
-                {t('experiments_page.launch')}
-                <span aria-hidden="true">↗</span>
-              </Link>
+              {experiment.status === 'live' && experiment.component ? (
+                <Link to={experimentPath(experiment.id)} className="experiment-card__cta">
+                  {t('experiments_page.launch')}
+                  <span aria-hidden="true">↗</span>
+                </Link>
+              ) : (
+                <span className="experiment-card__cta experiment-card__cta--disabled" aria-disabled="true">
+                  {t('experiments_page.coming_soon')}
+                </span>
+              )}
             </article>
           ))}
         </div>
@@ -269,6 +202,7 @@ function ExperimentsPage() {
 }
 
 function App() {
+  const { t } = useTranslation()
   return (
     <>
       <div
@@ -280,7 +214,7 @@ function App() {
           </Link>
           <div className="nav-links">
             <Link to="/experiments" className="nav-link nav-link--icon">
-              <span>Browse</span>
+              <span>{t('nav.browse')}</span>
               <svg
                 width="16"
                 height="16"
@@ -316,12 +250,19 @@ function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/experiments" element={<ExperimentsPage />} />
-          <Route path="/experiments/refraction-lab" element={<RefractionLab />} />
-          <Route path="/experiments/boyles-law" element={<BoylesLaw />} />
+          {PLAYABLE_EXPERIMENTS.map((experiment) => {
+            const ExperimentPage = experiment.component
+            return (
+              <Route
+                key={experiment.id}
+                path={experimentPath(experiment.id)}
+                element={<ExperimentPage />}
+              />
+            )
+          })}
           <Route path="/about" element={<AboutPage />} />
           <Route path="/creators" element={<CreatorsPage />} />
           <Route path="*" element={<NotFound />} />
-          <Route path="/experiments/state-changes" element={<WaterStatePage />} />
         </Routes>
       </Suspense>
     </>

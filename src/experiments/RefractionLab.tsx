@@ -1,9 +1,11 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, Suspense } from 'react'
 import { Link } from 'react-router-dom'
 import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Html, Line, Environment, ContactShadows, Float, Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import { useTranslation } from 'react-i18next'
+import CanvasFallback from '../components/CanvasFallback'
+import { traceRefraction } from '../physics/refraction'
 import '../App.css'
 
 const MATERIALS_DATA = [
@@ -79,23 +81,12 @@ function Label({ position, target, children, color = 'white' }: { position: [num
 function Scene({ n1, n2, angle }: { n1: number, n2: number, angle: number }) {
   const { t } = useTranslation()
   const { theta2, isTIR, reflectance } = useMemo(() => {
-    const theta1Rad = (angle * Math.PI) / 180
-    const sinTheta2 = (n1 * Math.sin(theta1Rad)) / n2
-
-    if (Math.abs(sinTheta2) >= 1) {
-      return { theta2: 0, isTIR: true, reflectance: 1 }
+    const result = traceRefraction(n1, n2, angle)
+    return {
+      theta2: (result.refractedAngleDeg * Math.PI) / 180,
+      isTIR: result.isTIR,
+      reflectance: result.reflectance,
     }
-
-    const theta2Rad = Math.asin(sinTheta2)
-    
-    // Fresnel Equations
-    const cosTheta1 = Math.cos(theta1Rad)
-    const cosTheta2 = Math.cos(theta2Rad)
-    
-    const rs = Math.pow((n1 * cosTheta1 - n2 * cosTheta2) / (n1 * cosTheta1 + n2 * cosTheta2), 2)
-    const rp = Math.pow((n1 * cosTheta2 - n2 * cosTheta1) / (n1 * cosTheta2 + n2 * cosTheta1), 2)
-    
-    return { theta2: theta2Rad, isTIR: false, reflectance: (rs + rp) / 2 }
   }, [n1, n2, angle])
 
   const rayLength = 100
@@ -127,8 +118,8 @@ function Scene({ n1, n2, angle }: { n1: number, n2: number, angle: number }) {
   // Ray starts at (0,0,0) and goes in direction (sin(theta2), -cos(theta2))
   // Boundaries: y = -3 (bottom), x = 5 (right), x = -5 (left)
   
-  let exitPoint = new THREE.Vector3(0, -blockHeight, 0)
-  let exitNormal = new THREE.Vector3(0, 1, 0) // Normal pointing IN to the block at exit surface
+  const exitPoint = new THREE.Vector3(0, -blockHeight, 0)
+  const exitNormal = new THREE.Vector3(0, 1, 0) // Normal pointing IN to the block at exit surface
 
   if (!isTIR) {
     const tanTheta2 = Math.tan(theta2)
@@ -153,7 +144,7 @@ function Scene({ n1, n2, angle }: { n1: number, n2: number, angle: number }) {
   // Snell's Law at exit: n2 * sin(theta_i) = n1 * sin(theta_exit)
   // We need angle of incidence relative to the exit surface normal
   
-  let exitVec = new THREE.Vector3()
+  const exitVec = new THREE.Vector3()
   let isExitTIR = false
 
   if (!isTIR) {
@@ -311,24 +302,27 @@ export default function RefractionLab() {
   const [angle, setAngle] = useState(45)
 
   return (
-    <div className="page-enter" style={{ width: '100vw', height: '100vh', position: 'relative', overflow: 'hidden' }}>
+    <div className="lab-page page-enter">
       {/* 3D Viewport (Fullscreen Background) */}
-      <div style={{
+      <div className="lab-scene" style={{
         position: 'absolute',
         inset: 0,
         background: 'radial-gradient(circle at center, #1a103c 0%, #05030a 100%)',
         zIndex: 0
       }}>
-        <Canvas camera={{ position: [0, 0, 8], fov: 45 }} shadows>
+        <Canvas camera={{ position: [0, 0, 8], fov: 45 }} shadows fallback={<CanvasFallback />}>
           <Stars radius={100} depth={50} count={5000} factor={4} saturation={0} fade speed={1} />
-          <Environment preset="city" />
+          {/* The HDR environment loads from a CDN; keep a blocked network from hanging the scene. */}
+          <Suspense fallback={null}>
+            <Environment preset="city" />
+          </Suspense>
           <Float speed={2} rotationIntensity={0.2} floatIntensity={0.5}>
             <Scene n1={n1} n2={n2} angle={angle} />
           </Float>
           <OrbitControls makeDefault minPolarAngle={0} maxPolarAngle={Math.PI / 1.5} />
         </Canvas>
         
-        <div style={{
+        <div className="lab-hint" style={{
           position: 'absolute',
           bottom: '2rem',
           left: '50%',
@@ -347,8 +341,8 @@ export default function RefractionLab() {
       </div>
 
       {/* UI Overlay */}
-      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 10, padding: '2rem' }}>
-        <header style={{ pointerEvents: 'auto', width: 'fit-content' }}>
+      <div className="lab-overlay" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 10, padding: '2rem' }}>
+        <header className="lab-header" style={{ pointerEvents: 'auto', width: 'fit-content' }}>
           <Link to="/experiments" className="ghost-button" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem', padding: '0.5rem 1rem', fontSize: '0.9rem', background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)' }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -359,7 +353,7 @@ export default function RefractionLab() {
         </header>
 
         {/* Controls Panel */}
-        <div style={{
+        <div className="lab-panel lab-panel--refraction" style={{
           position: 'absolute',
           top: '50%',
           right: '2rem',
@@ -379,13 +373,14 @@ export default function RefractionLab() {
           boxShadow: '0 20px 40px rgba(0,0,0,0.4)'
         }}>
           <div>
-            <label style={{ display: 'block', marginBottom: '0.5rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.incident_angle')}</label>
-            <input 
-              type="range" 
-              min="0" 
-              max="90" 
+            <label htmlFor="refraction-angle" style={{ display: 'block', marginBottom: '0.5rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.incident_angle')}</label>
+            <input
+              id="refraction-angle"
+              type="range"
+              min="0"
+              max="90"
               step="0.1"
-              value={angle} 
+              value={angle}
               onChange={(e) => setAngle(Number(e.target.value))}
               style={{ width: '100%', accentColor: '#c084fc', height: '6px', borderRadius: '3px', cursor: 'pointer' }}
             />
@@ -399,7 +394,7 @@ export default function RefractionLab() {
           <div style={{ height: '1px', background: 'rgba(255,255,255,0.1)' }} />
 
           <div>
-            <label style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.medium_1')}</label>
+            <label htmlFor="refraction-n1" style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.medium_1')}</label>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
               {MATERIALS_DATA.map((m) => (
                 <button
@@ -412,12 +407,13 @@ export default function RefractionLab() {
                 </button>
               ))}
             </div>
-            <input 
-              type="range" 
-              min="1.00" 
-              max="2.50" 
-              step="0.01" 
-              value={n1} 
+            <input
+              id="refraction-n1"
+              type="range"
+              min="1.00"
+              max="2.50"
+              step="0.01"
+              value={n1}
               onChange={(e) => setN1(Number(e.target.value))}
               style={{ width: '100%', accentColor: '#c084fc', height: '6px', borderRadius: '3px', cursor: 'pointer' }}
             />
@@ -425,7 +421,7 @@ export default function RefractionLab() {
           </div>
 
           <div>
-            <label style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.medium_2')}</label>
+            <label htmlFor="refraction-n2" style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>{t('refraction_lab.medium_2')}</label>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
               {MATERIALS_DATA.map((m) => (
                 <button
@@ -438,17 +434,22 @@ export default function RefractionLab() {
                 </button>
               ))}
             </div>
-            <input 
-              type="range" 
-              min="1.00" 
-              max="2.50" 
-              step="0.01" 
-              value={n2} 
+            <input
+              id="refraction-n2"
+              type="range"
+              min="1.00"
+              max="2.50"
+              step="0.01"
+              value={n2}
               onChange={(e) => setN2(Number(e.target.value))}
               style={{ width: '100%', accentColor: '#38bdf8', height: '6px', borderRadius: '3px', cursor: 'pointer' }}
             />
             <div style={{ textAlign: 'right', fontSize: '0.8rem', color: 'rgba(255,255,255,0.5)', marginTop: '0.3rem' }}>{t('refraction_lab.index_n')} {n2.toFixed(2)}</div>
           </div>
+
+          <p style={{ margin: 0, fontSize: '0.78rem', lineHeight: 1.5, color: 'rgba(255,255,255,0.45)' }}>
+            {t('refraction_lab.simplified_note')}
+          </p>
         </div>
       </div>
     </div>

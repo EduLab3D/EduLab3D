@@ -370,6 +370,24 @@ a {
   color: #fcd34d;
 }
 
+.experiment-card__duration {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+}
+
+.experiment-card__status {
+  padding: 0.2rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  background: rgba(148, 163, 184, 0.16);
+  color: rgba(226, 232, 240, 0.8);
+  white-space: nowrap;
+}
+
 .experiment-card h2 {
   margin: 0;
   font-size: 1.4rem;
@@ -425,6 +443,15 @@ a {
   transform: translateY(-2px);
   border-color: rgba(255, 255, 255, 0.6);
   box-shadow: 0 0 12px rgba(255, 255, 255, 0.15);
+}
+
+.experiment-card__cta--disabled,
+.experiment-card__cta--disabled:hover {
+  cursor: default;
+  transform: none;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
 }
 
 .experiments-search {
@@ -620,7 +647,7 @@ a {
 
 .water-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 0.8rem;
 }
 
@@ -771,8 +798,262 @@ a {
   color: rgba(255, 255, 255, 0.78);
 }
 
+/* Shared full-screen lab layout used by the Boyle and refraction experiments. */
+.lab-page {
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+}
+
+.lab-panel {
+  box-sizing: border-box;
+  position: absolute;
+  top: 50%;
+  right: 2rem;
+  transform: translateY(-50%);
+  width: 360px;
+  max-height: calc(100vh - 4rem);
+  overflow-y: auto;
+  pointer-events: auto;
+  padding: 1.6rem;
+  border-radius: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 20px 40px rgba(2, 6, 23, 0.6);
+}
+
+.lab-header h1 {
+  margin: 0;
+  font-size: 2.5rem;
+  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.lab-header p {
+  max-width: 32rem;
+  color: rgba(255, 255, 255, 0.8);
+  line-height: 1.5;
+}
+
+.lab-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 1rem;
+  font-size: 0.9rem;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+.lab-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1.2rem, 2vw, 1.8rem);
+}
+
+.lab-sections > .glass-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.control-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.control-stack label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.control-heading {
+  margin: 0 0 0.5rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.control-stack input[type='range'] {
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #f472b6);
+}
+
+.control-stack input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid #38bdf8;
+  box-shadow: 0 5px 15px rgba(56, 189, 248, 0.4);
+}
+
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.segmented button {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  font-weight: 600;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.segmented button[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.8rem;
+}
+
+.metric-card {
+  padding: 1rem;
+  border-radius: 1.2rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.metric-card p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.metric-card strong {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 1.4rem;
+}
+
+.panel-note {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border-radius: 1rem;
+  background: rgba(8, 47, 73, 0.35);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  color: rgba(224, 242, 254, 0.65);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.energy-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.energy-bar__potential {
+  background: #fbbf24;
+  transition: width 0.1s linear;
+}
+
+.energy-bar__kinetic {
+  background: #38bdf8;
+  transition: width 0.1s linear;
+}
+
+.energy-legend {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+}
+
+.legend-dot--potential {
+  background: #fbbf24;
+}
+
+.legend-dot--kinetic {
+  background: #38bdf8;
+}
+
+.canvas-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 1.5rem;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(7, 4, 12, 0.6);
+  border-radius: inherit;
+}
+
+/*
+ * Phones get a bottom sheet instead of the fixed right-hand panel, so the
+ * scene stays visible above the controls.
+ */
+@media (max-width: 720px) {
+  .lab-page {
+    height: 100dvh;
+  }
+
+  .lab-overlay {
+    padding: 1rem !important;
+  }
+
+  .lab-header h1 {
+    font-size: 1.7rem !important;
+  }
+
+  .lab-header p {
+    display: none !important;
+  }
+
+  .lab-scene .lab-hint {
+    display: none !important;
+  }
+
+  .lab-panel {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    width: auto !important;
+    max-height: 52vh !important;
+    transform: none !important;
+    padding: 1.2rem !important;
+    gap: 1rem !important;
+    border-radius: 1.4rem 1.4rem 0 0 !important;
+  }
+}
+
 @media (max-width: 900px) {
-  .water-lab__grid {
+  .water-lab__grid,
+  .lab-sections {
     grid-template-columns: 1fr;
   }
 

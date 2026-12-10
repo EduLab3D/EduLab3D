@@ -1,43 +1,30 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { ContactShadows, Environment, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import { useTranslation } from 'react-i18next'
+import CanvasFallback from '../components/CanvasFallback'
+import {
+	INITIAL_LENGTH_CM,
+	MAX_LENGTH_CM,
+	MIN_LENGTH_CM,
+	solveBoyleState,
+} from '../physics/boyle'
 import '../App.css'
 
-const MIN_LENGTH_CM = 6
-const MAX_LENGTH_CM = 24
-const INITIAL_LENGTH_CM = 15
 const LENGTH_TO_WORLD = 0.08
 const CYLINDER_RADIUS_WORLD = 0.8
 const BASE_BOTTOM = -1.6
 const MOLECULE_COUNT = 60
-const CYLINDER_RADIUS_M = 0.04 // 4 cm radius chamber
-const BASE_AREA_M2 = Math.PI * CYLINDER_RADIUS_M * CYLINDER_RADIUS_M
-const INITIAL_PRESSURE_ATM = 1
-const PV_CONSTANT = INITIAL_PRESSURE_ATM * (INITIAL_LENGTH_CM / 100) * BASE_AREA_M2
 const CYLINDER_INNER_RADIUS_WORLD = CYLINDER_RADIUS_WORLD - 0.1
-
-const clampLength = (worldY: number) => (
-	THREE.MathUtils.clamp(
-		(worldY - BASE_BOTTOM) / LENGTH_TO_WORLD,
-		MIN_LENGTH_CM,
-		MAX_LENGTH_CM
-	)
-)
+const HANDLE_Z = CYLINDER_RADIUS_WORLD + 0.15
 
 type Molecule = {
 	position: THREE.Vector3
 	velocity: THREE.Vector3
 }
-
-type BoyleLabGlobals = typeof globalThis & {
-	__edulabBoyleMolecules?: Molecule[]
-}
-
-const getGlobalStore = (): BoyleLabGlobals => globalThis as BoyleLabGlobals
 
 const createMolecule = (): Molecule => ({
 	position: new THREE.Vector3(
@@ -53,13 +40,10 @@ const createMolecule = (): Molecule => ({
 })
 
 function AirMolecules({ heightWorld, pressure }: { heightWorld: number, pressure: number }) {
-	const molecules = useMemo<Molecule[]>(() => {
-		const store = getGlobalStore()
-		if (!store.__edulabBoyleMolecules) {
-			store.__edulabBoyleMolecules = Array.from({ length: MOLECULE_COUNT }, () => createMolecule())
-		}
-		return store.__edulabBoyleMolecules
-	}, [])
+	const molecules = useMemo<Molecule[]>(
+		() => Array.from({ length: MOLECULE_COUNT }, () => createMolecule()),
+		[],
+	)
 	const meshRefs = useRef<THREE.Mesh[]>([])
 	const radialNormal = useMemo(() => new THREE.Vector3(), [])
 
@@ -178,53 +162,93 @@ function PistonAssembly({ lengthCm }: { lengthCm: number }) {
 	)
 }
 
-function PistonDragOverlay({ onLengthChange }: { onLengthChange: (value: number) => void }) {
-	const dragging = useRef(false)
+type PistonHandleProps = {
+	lengthCm: number
+	onLengthChange: (value: number) => void
+	onDraggingChange: (dragging: boolean) => void
+	onHoverChange: (hovering: boolean) => void
+}
+
+/**
+ * Drag handle on the piston head. Pointer movement is tracked on the window so
+ * the piston keeps following the cursor even when it leaves the small hit area;
+ * a grab offset stops the length from jumping to the first click position.
+ */
+function PistonHandle({ lengthCm, onLengthChange, onDraggingChange, onHoverChange }: PistonHandleProps) {
+	const { camera, gl } = useThree()
+	const dragRef = useRef<{ startPointerY: number; startLengthCm: number } | null>(null)
+	const raycaster = useMemo(() => new THREE.Raycaster(), [])
+	const pointer = useMemo(() => new THREE.Vector2(), [])
+	const hitPoint = useMemo(() => new THREE.Vector3(), [])
+	const dragPlane = useMemo(
+		() => new THREE.Plane(new THREE.Vector3(0, 0, 1), -HANDLE_Z),
+		[],
+	)
+
+	const worldYAt = useCallback((clientX: number, clientY: number) => {
+		const rect = gl.domElement.getBoundingClientRect()
+		pointer.set(
+			((clientX - rect.left) / rect.width) * 2 - 1,
+			-((clientY - rect.top) / rect.height) * 2 + 1,
+		)
+		raycaster.setFromCamera(pointer, camera)
+		return raycaster.ray.intersectPlane(dragPlane, hitPoint) ? hitPoint.y : null
+	}, [camera, dragPlane, gl, hitPoint, pointer, raycaster])
 
 	useEffect(() => {
-		const stopDrag = () => {
-			if (!dragging.current) return
-			dragging.current = false
-			document.body.style.cursor = ''
+		const handlePointerMove = (event: PointerEvent) => {
+			const drag = dragRef.current
+			if (!drag) return
+			const worldY = worldYAt(event.clientX, event.clientY)
+			if (worldY === null) return
+			const nextLength = drag.startLengthCm + (worldY - drag.startPointerY) / LENGTH_TO_WORLD
+			onLengthChange(THREE.MathUtils.clamp(nextLength, MIN_LENGTH_CM, MAX_LENGTH_CM))
 		}
-		window.addEventListener('pointerup', stopDrag)
-		return () => {
-			window.removeEventListener('pointerup', stopDrag)
-			document.body.style.cursor = ''
-		}
-	}, [])
 
-	const updateLength = (event: ThreeEvent<PointerEvent>) => {
-		const cm = clampLength(event.point.y)
-		onLengthChange(cm)
-	}
+		const stopDrag = () => {
+			if (!dragRef.current) return
+			dragRef.current = null
+			onDraggingChange(false)
+			document.body.style.cursor = ''
+		}
+
+		window.addEventListener('pointermove', handlePointerMove)
+		window.addEventListener('pointerup', stopDrag)
+		window.addEventListener('pointercancel', stopDrag)
+		return () => {
+			window.removeEventListener('pointermove', handlePointerMove)
+			window.removeEventListener('pointerup', stopDrag)
+			window.removeEventListener('pointercancel', stopDrag)
+			document.body.style.cursor = ''
+		}
+	}, [onDraggingChange, onLengthChange, worldYAt])
 
 	const handlePointerDown = (event: ThreeEvent<PointerEvent>) => {
 		event.stopPropagation()
-		dragging.current = true
+		dragRef.current = {
+			startPointerY: event.point.y,
+			startLengthCm: lengthCm,
+		}
+		onDraggingChange(true)
 		document.body.style.cursor = 'ns-resize'
-		updateLength(event)
 	}
 
-	const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
-		if (!dragging.current) return
-		event.stopPropagation()
-		updateLength(event)
-	}
+	const topY = BASE_BOTTOM + lengthCm * LENGTH_TO_WORLD
 
 	return (
 		<mesh
-			position={[0, BASE_BOTTOM + (MAX_LENGTH_CM * LENGTH_TO_WORLD) / 2, CYLINDER_RADIUS_WORLD + 0.15]}
+			position={[0, topY + 0.3, 0]}
 			onPointerDown={handlePointerDown}
-			onPointerMove={handlePointerMove}
-			onPointerEnter={() => {
-				if (!dragging.current) document.body.style.cursor = 'ns-resize'
+			onPointerOver={() => {
+				onHoverChange(true)
+				if (!dragRef.current) document.body.style.cursor = 'ns-resize'
 			}}
-			onPointerLeave={() => {
-				if (!dragging.current) document.body.style.cursor = ''
+			onPointerOut={() => {
+				onHoverChange(false)
+				if (!dragRef.current) document.body.style.cursor = ''
 			}}
 		>
-			<planeGeometry args={[6, MAX_LENGTH_CM * LENGTH_TO_WORLD + 4]} />
+			<cylinderGeometry args={[0.95, 0.95, 1.4, 24]} />
 			<meshBasicMaterial transparent opacity={0} depthWrite={false} />
 		</mesh>
 	)
@@ -233,12 +257,17 @@ function PistonDragOverlay({ onLengthChange }: { onLengthChange: (value: number)
 function BoyleScene({ lengthCm, pressure, onLengthChange }: { lengthCm: number, pressure: number, onLengthChange: (value: number) => void }) {
 	const heightWorld = lengthCm * LENGTH_TO_WORLD
 	const basePlateY = BASE_BOTTOM - 0.15
+	const [dragging, setDragging] = useState(false)
+	const [hoveringHandle, setHoveringHandle] = useState(false)
 
 	return (
 		<group>
 			<ambientLight intensity={0.8} />
 			<directionalLight position={[4, 6, 3]} intensity={1.4} castShadow shadow-mapSize-width={2048} shadow-mapSize-height={2048} />
-			<Environment preset="studio" />
+			{/* The HDR environment loads from a CDN; keep a blocked network from hanging the scene. */}
+			<Suspense fallback={null}>
+				<Environment preset="studio" />
+			</Suspense>
 
 			<mesh position={[0, basePlateY, 0]} receiveShadow castShadow>
 				<boxGeometry args={[4, 0.2, 4]} />
@@ -247,9 +276,20 @@ function BoyleScene({ lengthCm, pressure, onLengthChange }: { lengthCm: number, 
 
 			<PistonAssembly lengthCm={lengthCm} />
 			<AirMolecules heightWorld={heightWorld} pressure={pressure} />
-			<PistonDragOverlay onLengthChange={onLengthChange} />
+			<PistonHandle
+				lengthCm={lengthCm}
+				onLengthChange={onLengthChange}
+				onDraggingChange={setDragging}
+				onHoverChange={setHoveringHandle}
+			/>
 
 			<ContactShadows position={[0, basePlateY - 0.05, 0]} opacity={0.4} scale={5} blur={2.5} far={5} />
+			<OrbitControls
+				makeDefault
+				enabled={!dragging && !hoveringHandle}
+				minPolarAngle={Math.PI / 4}
+				maxPolarAngle={Math.PI / 1.5}
+			/>
 		</group>
 	)
 }
@@ -258,17 +298,12 @@ export default function BoylesLaw() {
 	const { t } = useTranslation()
 	const [lengthCm, setLengthCm] = useState(INITIAL_LENGTH_CM)
 
-	const stats = useMemo(() => {
-		const lengthMeters = lengthCm / 100
-		const volumeM3 = BASE_AREA_M2 * lengthMeters
-		const pressure = PV_CONSTANT / volumeM3
-		const volumeMl = volumeM3 * 1_000_000
-		return { pressure, volumeMl, lengthCm }
-	}, [lengthCm])
+	const stats = useMemo(() => solveBoyleState(lengthCm), [lengthCm])
 
 	return (
-		<div className="page-enter" style={{ width: '100vw', height: '100vh', position: 'relative', overflow: 'hidden' }}>
+		<div className="lab-page page-enter">
 			<div
+				className="lab-scene"
 				style={{
 					position: 'absolute',
 					inset: 0,
@@ -276,11 +311,11 @@ export default function BoylesLaw() {
 					zIndex: 0,
 				}}
 			>
-				<Canvas camera={{ position: [4, 4, 6], fov: 50 }} shadows>
-					<BoyleScene lengthCm={lengthCm} pressure={stats.pressure} onLengthChange={setLengthCm} />
-					<OrbitControls makeDefault minPolarAngle={Math.PI / 4} maxPolarAngle={Math.PI / 1.5} />
+				<Canvas camera={{ position: [4, 4, 6], fov: 50 }} shadows fallback={<CanvasFallback />}>
+					<BoyleScene lengthCm={lengthCm} pressure={stats.pressureAtm} onLengthChange={setLengthCm} />
 				</Canvas>
 				<div
+					className="lab-hint"
 					style={{
 						position: 'absolute',
 						bottom: '2rem',
@@ -300,8 +335,8 @@ export default function BoylesLaw() {
 				</div>
 			</div>
 
-			<div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 10, padding: '2rem' }}>
-				<header style={{ pointerEvents: 'auto', width: 'fit-content' }}>
+			<div className="lab-overlay" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 10, padding: '2rem' }}>
+				<header className="lab-header" style={{ pointerEvents: 'auto', width: 'fit-content' }}>
 					<Link
 						to="/experiments"
 						className="ghost-button"
@@ -326,6 +361,7 @@ export default function BoylesLaw() {
 				</header>
 
 				<div
+					className="lab-panel lab-panel--boyle"
 					style={{
 						position: 'absolute',
 						top: '50%',
@@ -347,10 +383,11 @@ export default function BoylesLaw() {
 					}}
 				>
 					<div>
-						<label style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>
+						<label htmlFor="boyle-piston" style={{ display: 'block', marginBottom: '0.8rem', color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 600 }}>
 							{t('boyle_lab.piston_label')}
 						</label>
 						<input
+							id="boyle-piston"
 							type="range"
 							min={MIN_LENGTH_CM}
 							max={MAX_LENGTH_CM}
@@ -371,7 +408,7 @@ export default function BoylesLaw() {
 					<div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' }}>
 						<div style={{ padding: '1rem', borderRadius: '1rem', background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
 							<p style={{ margin: 0, fontSize: '0.8rem', letterSpacing: '0.05em', textTransform: 'uppercase', color: 'rgba(148,163,184,0.8)' }}>{t('boyle_lab.pressure_label')}</p>
-							<p style={{ margin: '0.2rem 0 0', fontSize: '1.8rem', fontWeight: 600 }}>{t('boyle_lab.pressure_value', { value: stats.pressure.toFixed(2) })}</p>
+							<p style={{ margin: '0.2rem 0 0', fontSize: '1.8rem', fontWeight: 600 }}>{t('boyle_lab.pressure_value', { value: stats.pressureAtm.toFixed(2) })}</p>
 						</div>
 						<div style={{ padding: '1rem', borderRadius: '1rem', background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(148, 163, 184, 0.2)' }}>
 							<p style={{ margin: 0, fontSize: '0.8rem', letterSpacing: '0.05em', textTransform: 'uppercase', color: 'rgba(148,163,184,0.8)' }}>{t('boyle_lab.volume_label')}</p>
@@ -380,7 +417,7 @@ export default function BoylesLaw() {
 					</div>
 
 					<div style={{ padding: '1rem', borderRadius: '1.2rem', background: 'rgba(8, 47, 73, 0.35)', border: '1px solid rgba(56, 189, 248, 0.2)', color: 'rgba(224,242,254,0.65)', fontSize: '0.85rem', lineHeight: 1.5 }}>
-						{t('boyle_lab.drag_hint')}
+						{t('boyle_lab.piston_hint')}
 					</div>
 				</div>
 			</div>
