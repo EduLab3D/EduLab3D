@@ -1,0 +1,229 @@
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  deepseek-v4.1-flash · API Usage Billing
+ ▝▝   ▝▝   /workspaces/EduLab3D
+
+
+❯ /model                                                                        
+  ⎿  Set model to DeepSeek V4.1 Flash 1017 and saved as your default for new
+     sessions
+
+❯ hello?                                                                        
+
+  Thought for 4s (ctrl+o to expand)
+
+● Hey! I'm here. I see we're in /workspaces/EduLab3D on main with a clean tree —
+  the last real work was the Boyle's Law experiment.
+
+  What would you like to do?
+
+✻ Baked for 5s · done Tuesday 4:07 AM
+
+❯ /memory 
+  ⎿  Closed memory
+
+❯ can you read our project, and make a review for our experiment development?   
+
+  Thought for 2s (ctrl+o to expand)
+
+● I'll explore the repo structure first.
+
+  Thought for 10s, searched for 1 pattern, read 4 files, listed 1 directory, ran 2 shell commands (ctrl+o to expand)
+
+● Now let me check build/lint health and i18n key parity.
+
+  Thought for 2m 22s, searched for 1 pattern, read 1 file, ran 9 shell commands · 1 failed (ctrl+o to expand)
+
+● I read the whole app — the three experiment pages, the catalogue/router, i18n,
+  styles, build config — and ran the build and lint. Here's the review.
+
+  Verdict
+
+  The experiments themselves are well-scoped, visually cohesive, and the
+  lazy-loading/split-chunk setup is genuinely good. The build passes. But this
+  is still three one-off pages rather than an experiment framework: there's no
+  shared contract, no physics tests, and a handful of user-visible bugs and
+  educational inaccuracies that will multiply as you add the four catalogue
+  entries that don't exist yet.
+
+  ---
+
+  P0 — user-visible bugs
+
+  1. Four catalogue cards launch a 404
+  src/App.tsx:28-92 lists 7 experiments; only 3 have routes (App.tsx:319-324).
+  planet-orbits, pendulum-playground, circuits-mini, plate-tectonics fall
+  through to path="*" → NotFound. Either hide unimplemented entries (status: 
+  'planned') or gate the CTA.
+
+  2. Water phase model is physically wrong and contradicts your own teaching 
+  prompt
+  src/experiments/WaterState.tsx:79-89:
+  - Boiling is fixed at ≥100 °C unless pressure > 2.4 atm, where vapor becomes
+    impossible even at 140 °C. At 0.5 atm water actually boils at ~81 °C; at 3
+    atm ~133.5 °C, so 140 °C should be vapor.
+  - There's a discontinuity at exactly 2.4 atm: 140 °C flips vapor→liquid.
+  - i18n.ts tip #3 tells teachers to "highlight how the boiling point climbs
+    noticeably" — the sim doesn't model a boiling curve, so the tip overstates
+    what students see.
+
+  Replace the threshold with a real saturation curve (e.g. Antoine equation for
+  water → boiling T at P). This is the single highest-value fix for the
+  educational goal.
+
+  3. Boyle piston drag fights the camera
+  BoylesLaw.tsx:215-230: the invisible drag plane is 6×5.9 world units at
+  z≈0.95, covering most of the central view. onPointerDown starts a piston drag
+  there, while OrbitControls listens on the canvas DOM node — R3F's
+  stopPropagation() won't stop it, so the camera likely orbits at the same time.
+  Also, because clampLength(event.point.y) has no grab offset, the length jumps
+  to wherever you click. The hint (boyle_lab.drag_hint) says "Drag to orbit"
+  while drag over that area does something else. Verify in-browser, then either
+  make only the piston head draggable, or use pointer capture + grab offset.
+
+  4. Two of three experiments are unusable on a phone
+  Boyle and Refraction use 100vw/100vh with fixed 320–360px
+  absolutely-positioned panels and no media queries (BoylesLaw.tsx:328-385,
+  RefractionLab.tsx:362-452). At ≤600px the panel covers the scene. WaterState
+  is the only responsive one (App.css:774-801), which proves the pattern exists
+  — the other two just don't use it.
+
+  5. Translation coverage is 3/5 for the new experiments
+  Scripted key-parity check vs en (132 keys): ko, ja, zh, es are each missing 47
+  keys — all of water_state.* and refraction_lab.* (plus some
+  browser_menu/creators_page). Those pages silently fall back to English. Also
+  untranslated in all locales:
+  - catalogue focus ("Physics", "Optics") and tags (App.tsx:252-257) — rendered
+    raw
+  - duration is defined on every experiment but never rendered (App.tsx:23-92)
+  - "Browse" hardcoded (App.tsx:283), "All" hardcoded (App.tsx:186)
+
+  ---
+
+  P1 — architecture for "experiment development"
+
+  6. There is no experiment abstraction. Each page re-implements the same
+  ~120–150 lines of chrome: back link SVG, header, glass panel, hint pill,
+  Canvas + lighting + OrbitControls. Worse, they use different styling systems —
+  Boyle/Refraction inline styles, WaterState classes in App.css. Adding
+  experiment #4 means copying all of it a fourth time and hoping the copy
+  matches. Recommended shape:
+
+  src/experiments/
+    registry.ts          # ExperimentMeta[] — single source of truth
+    types.ts             # ExperimentMeta, ExperimentProps
+    shared/
+      ExperimentShell.tsx  # header, back link, hint, responsive layout
+      ControlPanel.tsx     # right-hand panel, metric cards
+      RangeControl.tsx     # label + slider + value (fixes label a11y too)
+      SimulationCanvas.tsx # Canvas + lights + OrbitControls + WebGL fallback
+
+  App.tsx's EXPERIMENTS array, the catalogue, and the <Routes> should all be
+  derived from registry.ts. Right now metadata lives in App.tsx,
+  titles/summaries are duplicated in i18n.ts, and duration is dead — one
+  registry entry (id, keys, level, duration, focus, lazy component, status)
+  removes all three inconsistencies and makes "card links to a missing page"
+  impossible by construction.
+
+  7. No tests, and physics is trapped inside components. There is no test runner
+  in package.json. The formulas are inline (BoylesLaw.tsx:261-267,
+  RefractionLab.tsx:81-99, WaterState.tsx:79-89), so the only way to check them
+  is by eye. Extract pure modules and test them — this is what makes experiment
+  development reviewable:
+
+  // boyle.ts  → stateP = k / V, V = A·L
+  // refraction.ts → traceRay(n1, n2, angle) → { segments, isTIR, criticalAngle,
+  reflectance }
+  // water.ts  → resolvePhase(T, P) using the saturation curve
+
+  Concrete assertions I'd write today: critical angle for glass→air is 41.8°;
+  TIR at 45° returns no transmitted segment; Boyle's P·V constant across the
+  slider; resolvePhase(140, 3) === 'vapor'. Also, my locale-parity script should
+  become a CI test so missing translations fail the build instead of shipping
+  as English. Add Vitest + npm run test and wire it into
+  .github/workflows/deploy.yml.
+
+  8. Classroom reliability: no WebGL fallback, runtime CDN dependency. None of
+  the three Canvas elements sets fallback, so an old GPU / blocked WebGL blanks
+  the route. Environment preset="studio"|"city" also fetches HDR assets from a
+  CDN at runtime (BoylesLaw.tsx:241, RefractionLab.tsx:324, WaterState.tsx:377)
+  — on a school network that blocks it, the Boyle scene has no surrounding
+  Suspense (Refraction and Water differ!), so the scene can hang blank. Ship a
+  bundled HDR or use plain lights, and add <Canvas fallback={<NoWebGL/>}>.
+
+  9. Don't clone geometry every render. WaterState.tsx:270 does
+  geometry={BASE_GEOMETRY.clone()} in render. Every temperature/pressure tick
+  (dozens per drag) creates a new geometry and never disposes the old one. Hoist
+  a single geometry into a ref/useMemo and mutate it — the useFrame already
+  does the mutation.
+
+  10. globalThis as a molecule store. BoylesLaw.tsx:36-62 parks molecule state
+  on globalThis.__edulabBoyleMolecules. It survives unmounts, leaks across
+  instances, and hides state from React. A useRef/module-level useMemo is
+  enough.
+
+  11. The Water pressure slider is almost a no-op. In most of the range it
+  changes nothing visually (resolveWaterPhase only reads it at the boundaries),
+  yet it's presented as a primary control and the copy claims the phase
+  indicator "updates with every slider move." Fix the model (see #2) or clearly
+  scope the slider.
+
+  12. Refraction approximate paths should be labeled as approximations.
+  RefractionLab.tsx:240-248 draws the exit-TIR ray straight up regardless of
+  geometry, and transmission opacity is a Fresnel proxy. That's fine for a
+  teaching demo, but add a "simplified model" note — students will ask why the
+  bounce is vertical.
+
+  13. Accessibility gaps. Boyle/Refraction <label> elements aren't associated
+  with their inputs (no htmlFor/wrapping) — screen readers announce nothing.
+  role="tab" with aria-pressed (App.tsx:180-183, 228-232) is the wrong pattern
+  (tabs need aria-selected + a tabpanel; these are really toggle buttons). No
+  accessible description of what the canvas shows; the laser/TIR state is
+  signalled only by geometry and color.
+
+  ---
+
+  P2 — cleanup & tooling
+
+  - Lint is red: npm run lint → 24 errors. 3 are real (prefer-const in
+    RefractionLab.tsx:130,131,156); 21 are no-explicit-any in GradualBlur.tsx,
+    LanguageSwitcher.tsx, ProfileCard.tsx. CI doesn't run lint at all — add it
+    after fixing or scoping those files.
+  - CI isn't reproducible: npm install in deploy.yml:20 should be npm ci
+    (lockfile is committed), and pin/align Node 20 vs. local 24.
+  - Dead i18n keys: boyle_lab.molecules_caption, boyle_lab.description,
+    home.view_all, common.level/duration/focus/tags are defined but never used.
+  - Duplicate hint: Boyle renders boyle_lab.drag_hint twice (:299 and :383).
+  - Unused deps: ogl, maath, lucide-react, class-variance-authority have no
+    imports. Drop them.
+  - Formatting is inconsistent (Boyle uses tabs, Refraction spaces). Add
+    Prettier + eslint-config-prettier; a shared style will matter once
+    contributors add experiments.
+  - computeVertexNormals() every frame on a 1,280-triangle blob
+    (WaterState.tsx:261) is avoidable — the distortion is radial, so you can
+    update at a lower rate or skip normals entirely.
+
+  ---
+
+  Suggested definition of done for a new experiment
+
+  1. Physics lives in a pure *.physics.ts module with tests for boundary cases.
+  2. Metadata added once to registry.ts; titles/summaries added to all 5 locale
+     blocks (CI parity check enforces it).
+  3. Page composed from shared/ components only — no bespoke inline chrome.
+  4. Responsive at 360px; Canvas has a no-WebGL fallback; no runtime network
+     assets required.
+  5. Every state the UI claims to teach is observable: an input changes
+     something, and something states the value.
+  6. Lint + tests + build all green in CI.
+
+  ---
+
+  Highest ROI, in order: fix the four 404 cards (#1), replace the water phase
+  model (#2), build the registry + shared shell (#6), add Vitest with physics
+  tests (#7), then responsibility-pass the Boyle drag and mobile layouts (#3,
+  #4).
+
+  Want me to turn this into a shareable artifact, file it as GitHub issues, or
+  start on any of the P0s?
+
+✻ Cooked for 4m 10s · done Tuesday 4:14 AM
